@@ -8,6 +8,7 @@ import {
   legacyTotalWeight,
   legacyEffectiveOptions,
   legacyCrossbars,
+  getRate as legacyGetRate,
 } from "./legacy/legacy-pricing.js";
 import {
   priceOrder,
@@ -18,6 +19,7 @@ import {
   ADDONS,
   MAX_DIMENSION,
   CONTACT_US_MESSAGE,
+  getRate,
 } from "../src/pricing.js";
 
 const BASE = 1;
@@ -43,8 +45,12 @@ function legacyOrder(order, basePrice = BASE) {
   return { sizes, ...t, weight: legacyTotalWeight(sizes) };
 }
 
+// Parity checks everything except the rate table, which Edgar changed in Oct 2026, so the
+// legacy rates are injected. The new rates have their own tests below.
+const LEGACY_RATES = { getRate: legacyGetRate };
+
 function assertParity(order, basePrice = BASE) {
-  const got = priceOrder(order, basePrice);
+  const got = priceOrder(order, basePrice, LEGACY_RATES);
   const want = legacyOrder(order, basePrice);
   const label = JSON.stringify(order);
   assert.equal(got.total, want.finalPrice, `total ${label}`);
@@ -82,7 +88,8 @@ describe("live fixtures", () => {
   const fx = JSON.parse(readFileSync(new URL("./fixtures/live-quotes.json", import.meta.url)));
   for (const q of fx.quotes) {
     test(`live quote ${q.recordedAt} ${JSON.stringify(q.sizes)}`, () => {
-      const r = priceOrder({ location: q.location, sizes: q.sizes }, fx.basePrice);
+      // Quotes were recorded under the old rates, so they run with the legacy rate table.
+      const r = priceOrder({ location: q.location, sizes: q.sizes }, fx.basePrice, LEGACY_RATES);
       assert.equal(r.sizes[0].unitPrice.toFixed(2), q.expected.unitPrice.toFixed(2));
       assert.equal(r.total.toFixed(2), q.expected.total.toFixed(2));
       // The legacy oracle must reproduce the live site too.
@@ -172,8 +179,47 @@ describe("parity with legacy oracle", () => {
 
   test("crossbar helper agrees with the legacy drawFrame extraction", () => {
     for (const w of DIMS) for (const h of DIMS) {
-      const got = priceOrder({ location: "ship", sizes: [size({ w, h })] }, BASE).sizes[0].crossbars;
+      const got = priceOrder({ location: "ship", sizes: [size({ w, h })] }, BASE, LEGACY_RATES).sizes[0].crossbars;
       assert.equal(got, legacyCrossbars(w, h));
+    }
+  });
+});
+
+describe("new rate table (Edgar, October 2026)", () => {
+  test("every tier boundary, both sides", () => {
+    const cases = [
+      [8, 1.1], [35, 1.1], [35.01, 1.17], [35.5, 1.17], [46, 1.17], [46.01, 1.25], [66, 1.25],
+      [66.01, 1.37], [84, 1.37], [84.01, 1.5], [96, 1.5], [96.01, 1.55], [102, 1.55],
+      [102.01, 1.65], [110, 1.65], [110.01, 1.76], [131, 1.76], [131.01, 1.86], [142, 1.86],
+      [142.01, 1.96], [148, 1.96], [148.01, 2.2], [149, 2.2], [165, 2.2],
+    ];
+    for (const [v, rate] of cases) assert.equal(getRate(v), rate, `rate for ${v}`);
+  });
+
+  test("Edgar's worked example, 47 x 68, L.A.: 94*1.25 + 136*1.37", () => {
+    const r = priceOrder({ location: "la", sizes: [size({ w: 47, h: 68 })] }, BASE);
+    assert.equal(r.total.toFixed(2), "303.82");
+  });
+
+  test("ship-to-me is still 20% off the L.A. frame price, plus shipping", () => {
+    const la = priceOrder({ location: "la", sizes: [size({ w: 20, h: 24 })] }, BASE);
+    const ship = priceOrder({ location: "ship", sizes: [size({ w: 20, h: 24 })] }, BASE);
+    assert.equal(la.total.toFixed(2), "96.80");
+    assert.equal(ship.sizes[0].unitPrice.toFixed(2), "77.44");
+    assert.equal(ship.total.toFixed(2), "137.44");
+  });
+
+  test("browser getRate in the theme matches pricing.js", () => {
+    const liquid = readFileSync(
+      new URL("../../theme/sections/custom-stretcher-quote.liquid", import.meta.url),
+      "utf8"
+    );
+    const m = liquid.match(/function getRate\(v\)\{[\s\S]*?\n    \}/);
+    assert.ok(m, "getRate not found in theme");
+    const browserGetRate = new Function(`${m[0]}; return getRate;`)();
+    for (let v = 8; v <= 165; v += 0.25) assert.equal(browserGetRate(v), getRate(v), `v=${v}`);
+    for (const v of [35.01, 46.01, 66.01, 84.01, 96.01, 102.01, 110.01, 131.01, 142.01, 148.01]) {
+      assert.equal(browserGetRate(v), getRate(v), `v=${v}`);
     }
   });
 });
@@ -183,13 +229,6 @@ describe("legacy behavior preserved (flagged, pending Edgar)", () => {
     // 30.5" falls between rows [0-30] and [31-45]. DECISION PENDING.
     const r = priceOrder({ location: "ship", sizes: [size({ w: 30.5, h: 20 })] }, BASE);
     assert.equal(r.shipping, 0);
-  });
-
-  test("fractional size between rate tiers still uses rate 1.0 (legacy)", () => {
-    // 35.5" falls between <=35 and 36..46. DECISION PENDING.
-    const a = priceOrder({ location: "la", sizes: [size({ w: 35.5, h: 20 })] }, BASE);
-    const want = legacyOrder({ location: "la", sizes: [size({ w: 35.5, h: 20 })] });
-    assert.equal(a.total, want.finalPrice);
   });
 
   test("row-1 shipping dip (40 for qty 1 above 30\") is kept", () => {

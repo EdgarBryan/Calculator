@@ -24,9 +24,10 @@ export const MAX_QTY_PER_SIZE = null;
 // Abuse guard, not a business rule: max number of size rows in one order.
 export const MAX_SIZES_PER_ORDER = 50;
 
-// DECISION PENDING (Edgar): fractional sizes that fall between tiers.
-//   'legacy'    -> getRate falls back to 1.0 and shipping returns $0 (old behavior)
-//   'next-tier' -> use the first tier whose upper bound covers the value
+// DECISION PENDING (Edgar): fractional sizes that fall between SHIPPING tiers (rate tiers
+// are settled, see RATE_TIERS).
+//   'legacy'    -> shipping returns $0 (old behavior)
+//   'next-tier' -> use the first row whose upper bound covers the value
 export const TIER_GAP_BEHAVIOR = "legacy";
 
 export const CONTACT_US_MESSAGE =
@@ -65,17 +66,26 @@ export const SHIPPING_TABLE = [
   { min: 151, max: 165, values: [300] },
 ];
 
-const RATE_TIERS = [
-  { min: 36, max: 46, rate: 1.15 },
-  { min: 47, max: 66, rate: 1.25 },
-  { min: 67, max: 84, rate: 1.3 },
-  { min: 85, max: 96, rate: 1.4 },
-  { min: 97, max: 102, rate: 1.5 },
-  { min: 103, max: 110, rate: 1.65 },
-  { min: 111, max: 131, rate: 1.75 },
-  { min: 132, max: 142, rate: 1.85 },
-  { min: 143, max: 148, rate: 1.95 },
+// Frame rate per side length, from Edgar's "New Rules update October 2026" (L.A. prices;
+// ship-to-me is 20% off these). A length uses the first tier whose max covers it, so
+// fractional sizes like 35.5 fall into the next tier up (35.01-46 -> 1.17).
+// DECISION PENDING (Edgar): his sheet lists the 1.65 tier as starting at 101.01, which
+// overlaps the 1.55 tier (96.01-102). Assumed a typo for 102.01, as in the old rules.
+// DECISION PENDING (Edgar): his sheet leaves 148.01 uncovered (last tier starts 148.02).
+// Assumed 148.01 and up is 2.2.
+export const RATE_TIERS = [
+  { max: 35, rate: 1.1 },
+  { max: 46, rate: 1.17 },
+  { max: 66, rate: 1.25 },
+  { max: 84, rate: 1.37 },
+  { max: 96, rate: 1.5 },
+  { max: 102, rate: 1.55 },
+  { max: 110, rate: 1.65 },
+  { max: 131, rate: 1.76 },
+  { max: 142, rate: 1.86 },
+  { max: 148, rate: 1.96 },
 ];
+export const TOP_RATE = 2.2;
 
 export class PricingError extends Error {
   constructor(code, message, field) {
@@ -89,24 +99,8 @@ export class PricingError extends Error {
 // ===== Helpers =====
 
 export function getRate(v) {
-  if (TIER_GAP_BEHAVIOR === "next-tier") {
-    if (v <= 35) return 1.0;
-    const t = RATE_TIERS.find((r) => v <= r.max);
-    return t ? t.rate : 2;
-  }
-  // legacy
-  if (v <= 35) return 1.0;
-  if (v >= 36 && v <= 46) return 1.15;
-  if (v >= 47 && v <= 66) return 1.25;
-  if (v >= 67 && v <= 84) return 1.3;
-  if (v >= 85 && v <= 96) return 1.4;
-  if (v >= 97 && v <= 102) return 1.5;
-  if (v >= 103 && v <= 110) return 1.65;
-  if (v >= 111 && v <= 131) return 1.75;
-  if (v >= 132 && v <= 142) return 1.85;
-  if (v >= 143 && v <= 148) return 1.95;
-  if (v >= 149) return 2;
-  return 1;
+  const t = RATE_TIERS.find((r) => v <= r.max);
+  return t ? t.rate : TOP_RATE;
 }
 
 export function getDepthMultiplier(d) {
@@ -264,7 +258,9 @@ function validateSize(raw, i) {
 // order: { location: "ship" | "la", sizes: [{ w, h, depth, fabric, surface, addon, qty }] }
 // basePrice: the store's "Base Price per Inch" (currently 1). Supplied by the caller.
 // Never reads a price from the client. Throws PricingError on bad input.
-export function priceOrder(order, basePrice) {
+// options.getRate exists so the parity tests can run the legacy rate table; production
+// callers never pass it.
+export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {}) {
   if (typeof basePrice !== "number" || !Number.isFinite(basePrice) || basePrice <= 0) {
     throw new PricingError("INVALID_BASE_PRICE", "basePrice must be a positive number", "basePrice");
   }
@@ -295,7 +291,7 @@ export function priceOrder(order, basePrice) {
     const crossbars = countCrossbars(w, h);
     const tensionerCount = addon === "Tensioner System" ? countTensioners(crossbars) : 0;
     const baseFramePrice =
-      (w * 2 * getRate(w) + h * 2 * getRate(h)) * basePrice * getDepthMultiplier(d);
+      (w * 2 * rateOf(w) + h * 2 * rateOf(h)) * basePrice * getDepthMultiplier(d);
 
     let fabricPrice = 0,
       surfacePrice = 0,

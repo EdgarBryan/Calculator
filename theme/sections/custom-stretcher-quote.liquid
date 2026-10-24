@@ -284,18 +284,19 @@
 
     // =================== Pricing Helpers ===================
     function getRate(v){
-      if(v <= 35) return 1.00;
-      if(v>=36 && v<=46) return 1.15;
-      if(v>=47 && v<=66) return 1.25;
-      if(v>=67 && v<=84) return 1.3;
-      if(v>=85 && v<=96) return 1.4;
-      if(v>=97 && v<=102) return 1.5;
-      if(v>=103 && v<=110) return 1.65;
-      if(v>=111 && v<=131) return 1.75;
-      if(v>=132 && v<=142) return 1.85;
-      if(v>=143 && v<=148) return 1.95;
-      if(v>=149) return 2;
-      return 1;
+      // Edgar's October 2026 rates. Keep identical to RATE_TIERS in server/src/pricing.js
+      // (a test compares them). A length takes the first tier whose max covers it.
+      if(v <= 35) return 1.1;
+      if(v <= 46) return 1.17;
+      if(v <= 66) return 1.25;
+      if(v <= 84) return 1.37;
+      if(v <= 96) return 1.5;
+      if(v <= 102) return 1.55;
+      if(v <= 110) return 1.65;
+      if(v <= 131) return 1.76;
+      if(v <= 142) return 1.86;
+      if(v <= 148) return 1.96;
+      return 2.2;
     }
 
     function getDepthMultiplier(d){
