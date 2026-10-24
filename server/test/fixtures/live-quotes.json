@@ -1,0 +1,15 @@
+{
+  "_note": "Real quotes read from the live calculator at lite-metal.com. Never invent values here. base_price on the live site is 1 (confirmed 2026-10-07 from the public page source).",
+  "basePrice": 1,
+  "quotes": [
+    {
+      "recordedAt": "2026-10-07",
+      "source": "live site, Add Size, ship mode",
+      "location": "ship",
+      "sizes": [
+        { "w": 20, "h": 24, "depth": "1\"", "fabric": "N/A", "surface": "N/A", "addon": "None", "qty": 1 }
+      ],
+      "expected": { "unitPrice": 70.4, "total": 130.4 }
+    }
+  ]
+}

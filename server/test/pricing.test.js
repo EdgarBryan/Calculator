@@ -1,0 +1,300 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import {
+  legacyAddSize,
+  legacyTotal,
+  legacyTotalWeight,
+  legacyEffectiveOptions,
+  legacyCrossbars,
+} from "./legacy/legacy-pricing.js";
+import {
+  priceOrder,
+  PricingError,
+  DEPTHS,
+  FABRICS,
+  SURFACES,
+  ADDONS,
+  MAX_DIMENSION,
+  CONTACT_US_MESSAGE,
+} from "../src/pricing.js";
+
+const BASE = 1;
+
+// Build what the old browser would have produced for the same inputs.
+function legacyOrder(order, basePrice = BASE) {
+  const isInLA = order.location === "la";
+  const sizes = order.sizes.map((s) => {
+    const { f, s: surf } = legacyEffectiveOptions(s.fabric, s.surface, isInLA);
+    return legacyAddSize({
+      w: s.w,
+      h: s.h,
+      d: s.depth,
+      f,
+      s: surf,
+      addon: s.addon,
+      qty: s.qty,
+      isInLA,
+      basePrice,
+    });
+  });
+  const t = legacyTotal(sizes, isInLA);
+  return { sizes, ...t, weight: legacyTotalWeight(sizes) };
+}
+
+function assertParity(order, basePrice = BASE) {
+  const got = priceOrder(order, basePrice);
+  const want = legacyOrder(order, basePrice);
+  const label = JSON.stringify(order);
+  assert.equal(got.total, want.finalPrice, `total ${label}`);
+  assert.equal(got.shipping, want.shipping, `shipping ${label}`);
+  assert.equal(got.subtotal, want.subtotal, `subtotal ${label}`);
+  assert.equal(got.weightGrams, want.weight, `weight ${label}`);
+  assert.equal(got.propertiesText, want.propAllSizes, `properties ${label}`);
+  got.sizes.forEach((s, i) => {
+    assert.equal(s.crossbars, want.sizes[i].crossbars, `crossbars ${label}`);
+    assert.equal(s.tensionerCount, want.sizes[i].tensionerCount, `tensioners ${label}`);
+    assert.equal(s.unitPrice, want.sizes[i].unitPrice, `unit ${label}`);
+  });
+}
+
+const size = (over = {}) => ({
+  w: 20,
+  h: 24,
+  depth: '1"',
+  fabric: "N/A",
+  surface: "N/A",
+  addon: "None",
+  qty: 1,
+  ...over,
+});
+
+// Dimensions around every tier boundary, crossbar threshold (24, 40) and the limits.
+const DIMS = [
+  8, 8.5, 12, 20, 24, 24.5, 25, 30, 30.5, 31, 35, 35.5, 36, 39, 39.9, 40, 41, 45, 45.5, 46,
+  46.5, 47, 55, 55.5, 56, 60, 65, 65.5, 66, 66.5, 67, 75, 75.5, 76, 84, 84.5, 85, 95, 95.5,
+  96, 96.5, 97, 102, 102.5, 103, 108, 108.5, 109, 110, 110.5, 111, 120, 120.5, 121, 131,
+  131.5, 132, 134, 134.5, 135, 142, 142.5, 143, 148, 148.5, 149, 150, 150.5, 151, 160, 165,
+];
+
+describe("live fixtures", () => {
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/live-quotes.json", import.meta.url)));
+  for (const q of fx.quotes) {
+    test(`live quote ${q.recordedAt} ${JSON.stringify(q.sizes)}`, () => {
+      const r = priceOrder({ location: q.location, sizes: q.sizes }, fx.basePrice);
+      assert.equal(r.sizes[0].unitPrice.toFixed(2), q.expected.unitPrice.toFixed(2));
+      assert.equal(r.total.toFixed(2), q.expected.total.toFixed(2));
+      // The legacy oracle must reproduce the live site too.
+      const l = legacyOrder({ location: q.location, sizes: q.sizes }, fx.basePrice);
+      assert.equal(l.finalPrice.toFixed(2), q.expected.total.toFixed(2));
+    });
+  }
+});
+
+describe("parity with legacy oracle", () => {
+  test("single size: every dimension pair x depth x location x add-on", () => {
+    for (const location of ["ship", "la"]) {
+      for (const w of DIMS) {
+        for (const h of DIMS) {
+          for (const depth of DEPTHS) {
+            for (const addon of ADDONS) {
+              assertParity({ location, sizes: [size({ w, h, depth, addon })] });
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test("single size: every fabric x surface x add-on x depth, L.A. and ship", () => {
+    const dims = [8, 24, 25, 40, 60, 100, 165];
+    for (const location of ["ship", "la"]) {
+      for (const w of dims) {
+        for (const h of dims) {
+          for (const fabric of FABRICS) {
+            for (const surface of SURFACES) {
+              for (const addon of ADDONS) {
+                for (const depth of DEPTHS) {
+                  assertParity({
+                    location,
+                    sizes: [size({ w, h, fabric, surface, addon, depth, qty: 2 })],
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test("quantities, including beyond the shipping table columns", () => {
+    for (const location of ["ship", "la"]) {
+      for (const w of [20, 40, 70, 100, 140, 165]) {
+        for (const qty of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 50]) {
+          assertParity({ location, sizes: [size({ w, h: 30, qty })] });
+        }
+      }
+    }
+  });
+
+  test("multi-size orders (seeded pseudo-random)", () => {
+    let seed = 12345;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    for (let n = 0; n < 4000; n++) {
+      const location = rnd() < 0.5 ? "ship" : "la";
+      const count = 1 + Math.floor(rnd() * 5);
+      const sizes = Array.from({ length: count }, () =>
+        size({
+          w: pick(DIMS),
+          h: pick(DIMS),
+          depth: pick(DEPTHS),
+          fabric: pick(FABRICS),
+          surface: pick(SURFACES),
+          addon: pick(ADDONS),
+          qty: 1 + Math.floor(rnd() * 10),
+        })
+      );
+      assertParity({ location, sizes });
+    }
+  });
+
+  test("a different base price still matches", () => {
+    for (const bp of [0.5, 1, 1.37, 2.25]) {
+      assertParity({ location: "ship", sizes: [size({ w: 71.25, h: 62, qty: 3 })] }, bp);
+    }
+  });
+
+  test("crossbar helper agrees with the legacy drawFrame extraction", () => {
+    for (const w of DIMS) for (const h of DIMS) {
+      const got = priceOrder({ location: "ship", sizes: [size({ w, h })] }, BASE).sizes[0].crossbars;
+      assert.equal(got, legacyCrossbars(w, h));
+    }
+  });
+});
+
+describe("legacy behavior preserved (flagged, pending Edgar)", () => {
+  test("fractional size between shipping tiers still ships $0 (legacy)", () => {
+    // 30.5" falls between rows [0-30] and [31-45]. DECISION PENDING.
+    const r = priceOrder({ location: "ship", sizes: [size({ w: 30.5, h: 20 })] }, BASE);
+    assert.equal(r.shipping, 0);
+  });
+
+  test("fractional size between rate tiers still uses rate 1.0 (legacy)", () => {
+    // 35.5" falls between <=35 and 36..46. DECISION PENDING.
+    const a = priceOrder({ location: "la", sizes: [size({ w: 35.5, h: 20 })] }, BASE);
+    const want = legacyOrder({ location: "la", sizes: [size({ w: 35.5, h: 20 })] });
+    assert.equal(a.total, want.finalPrice);
+  });
+
+  test("row-1 shipping dip (40 for qty 1 above 30\") is kept", () => {
+    const r = priceOrder({ location: "ship", sizes: [size({ w: 31, h: 20 })] }, BASE);
+    assert.equal(r.shipping, 40);
+  });
+});
+
+describe("client input is not trusted", () => {
+  test("a price field on the order is ignored", () => {
+    const base = priceOrder({ location: "ship", sizes: [size()] }, BASE);
+    const tampered = priceOrder(
+      { location: "ship", price: 1, total: 1, sizes: [{ ...size(), price: 1, unitPrice: 1 }] },
+      BASE
+    );
+    assert.equal(tampered.total, base.total);
+  });
+
+  test("ship mode forces fabric and surface to N/A (no fabric charge)", () => {
+    const r = priceOrder(
+      { location: "ship", sizes: [size({ fabric: "Fine Linen", surface: "Oil Prime" })] },
+      BASE
+    );
+    assert.equal(r.sizes[0].f, "N/A");
+    assert.equal(r.sizes[0].s, "N/A");
+    assert.equal(r.total, priceOrder({ location: "ship", sizes: [size()] }, BASE).total);
+  });
+
+  test("surface is forced to N/A for pre-primed fabrics in L.A. mode", () => {
+    for (const fabric of ["N/A", "Pre-Primed Cotton Canvas", "Acrylic Pre-Primed Lightweight Linen"]) {
+      const r = priceOrder(
+        { location: "la", sizes: [size({ fabric, surface: "Oil Prime" })] },
+        BASE
+      );
+      assert.equal(r.sizes[0].s, "N/A");
+    }
+  });
+});
+
+describe("validation", () => {
+  const bad = (order, code) =>
+    assert.throws(
+      () => priceOrder(order, BASE),
+      (e) => e instanceof PricingError && e.code === code,
+      `expected ${code} for ${JSON.stringify(order)}`
+    );
+
+  test("over 165 inches is blocked with the contact-us message (Edgar's decision)", () => {
+    for (const location of ["ship", "la"]) {
+      bad({ location, sizes: [size({ w: 165.5 })] }, "DIM_TOO_LARGE");
+      bad({ location, sizes: [size({ h: 200 })] }, "DIM_TOO_LARGE");
+    }
+    try {
+      priceOrder({ location: "ship", sizes: [size({ w: 166 })] }, BASE);
+      assert.fail("should have thrown");
+    } catch (e) {
+      assert.equal(e.message, CONTACT_US_MESSAGE);
+    }
+  });
+
+  test("exactly 165 is allowed", () => {
+    priceOrder({ location: "ship", sizes: [size({ w: MAX_DIMENSION, h: MAX_DIMENSION })] }, BASE);
+  });
+
+  test("below 8 inches is rejected", () => {
+    bad({ location: "ship", sizes: [size({ w: 7.99 })] }, "DIM_TOO_SMALL");
+    bad({ location: "ship", sizes: [size({ h: 0 })] }, "DIM_TOO_SMALL");
+    bad({ location: "ship", sizes: [size({ w: -5 })] }, "DIM_TOO_SMALL");
+  });
+
+  test("non-numbers and non-finite values are rejected", () => {
+    bad({ location: "ship", sizes: [size({ w: "20" })] }, "INVALID_NUMBER");
+    bad({ location: "ship", sizes: [size({ w: NaN })] }, "INVALID_NUMBER");
+    bad({ location: "ship", sizes: [size({ h: Infinity })] }, "INVALID_NUMBER");
+    bad({ location: "ship", sizes: [size({ w: null })] }, "INVALID_NUMBER");
+  });
+
+  test("bad quantity is rejected", () => {
+    bad({ location: "ship", sizes: [size({ qty: 0 })] }, "INVALID_QTY");
+    bad({ location: "ship", sizes: [size({ qty: -1 })] }, "INVALID_QTY");
+    bad({ location: "ship", sizes: [size({ qty: 1.5 })] }, "INVALID_QTY");
+    bad({ location: "ship", sizes: [size({ qty: "2" })] }, "INVALID_NUMBER");
+  });
+
+  test("unknown option strings are rejected", () => {
+    bad({ location: "ship", sizes: [size({ depth: "2\"" })] }, "INVALID_OPTION");
+    bad({ location: "ship", sizes: [size({ fabric: "Silk" })] }, "INVALID_OPTION");
+    bad({ location: "ship", sizes: [size({ surface: "Lacquer" })] }, "INVALID_OPTION");
+    bad({ location: "ship", sizes: [size({ addon: "Free Shipping" })] }, "INVALID_OPTION");
+    bad({ location: "mars", sizes: [size()] }, "INVALID_OPTION");
+  });
+
+  test("empty, missing or oversized size lists are rejected", () => {
+    bad({ location: "ship", sizes: [] }, "INVALID_SIZES");
+    bad({ location: "ship" }, "INVALID_SIZES");
+    bad({ location: "ship", sizes: [null] }, "INVALID_SIZES");
+    bad({ location: "ship", sizes: Array.from({ length: 51 }, () => size()) }, "INVALID_SIZES");
+  });
+
+  test("bad base price is rejected", () => {
+    for (const bp of [0, -1, NaN, "1", undefined]) {
+      assert.throws(
+        () => priceOrder({ location: "ship", sizes: [size()] }, bp),
+        (e) => e instanceof PricingError && e.code === "INVALID_BASE_PRICE"
+      );
+    }
+  });
+});
