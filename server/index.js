@@ -2,6 +2,9 @@ import "dotenv/config";
 import express from "express";
 import fetch from "node-fetch";
 import cors from "cors";
+import { priceOrder, PricingError } from "./src/pricing.js";
+import { createCalculatorVariant } from "./src/variants.js";
+import { ShopifyError } from "./src/shopify.js";
 
 const app = express();
 
@@ -98,6 +101,49 @@ app.post("/create-variant", async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message || String(err) });
+  }
+});
+
+// New contract: the browser sends order details only, never a price. The server prices the
+// order itself (pricing.js) and creates one variant at that price (variants.js).
+// Body: { location: "ship" | "la", sizes: [{ w, h, depth, fabric, surface, addon, qty }] }
+app.post("/v2/create-variant", async (req, res) => {
+  // DECISION PENDING (Edgar): where base_price lives. For now it comes from the environment.
+  const basePrice = Number(process.env.BASE_PRICE);
+  if (!Number.isFinite(basePrice) || basePrice <= 0) {
+    console.error("BASE_PRICE is missing or invalid");
+    return res.status(500).json({ error: "Server is not configured. Please try again later." });
+  }
+
+  try {
+    // Any price, weight or product_id in the body is ignored on purpose.
+    const priced = priceOrder(
+      { location: req.body?.location, sizes: req.body?.sizes },
+      basePrice
+    );
+
+    const variantGid = await createCalculatorVariant({
+      total: priced.total,
+      weightGrams: priced.weightGrams,
+    });
+
+    res.status(201).json({
+      // The cart needs the numeric id, not the GraphQL gid.
+      variant_id: variantGid.split("/").pop(),
+      total: priced.totalDisplay,
+      shipping: priced.shipping,
+      sizes: priced.sizes,
+      properties_text: priced.propertiesText,
+    });
+  } catch (err) {
+    if (err instanceof PricingError) {
+      return res.status(400).json({ error: err.message, code: err.code, field: err.field });
+    }
+    console.error(err);
+    if (err instanceof ShopifyError) {
+      return res.status(502).json({ error: "Could not create your order. Please try again." });
+    }
+    res.status(500).json({ error: "Something went wrong. Please try again." });
   }
 });
 
