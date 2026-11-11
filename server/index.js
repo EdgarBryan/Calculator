@@ -5,11 +5,27 @@ import cors from "cors";
 import { priceOrder, PricingError } from "./src/pricing.js";
 import { createCalculatorVariant } from "./src/variants.js";
 import { ShopifyError } from "./src/shopify.js";
+import { rateLimit } from "./src/rate-limit.js";
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+// Render puts a proxy in front of us; trust it so req.ip is the real client.
+app.set("trust proxy", 1);
+
+// Browsers may call us only from these sites. Requests with no Origin header (curl, server
+// to server, the health check) are not browser requests and are not affected by CORS.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin(origin, callback) {
+      callback(null, !origin || ALLOWED_ORIGINS.includes(origin));
+    },
+  })
+);
+app.use(express.json({ limit: "20kb" }));
 
 // 🔑 Shopify credentials
 const SHOP = process.env.SHOPIFY_SHOP; // shop domain
@@ -107,7 +123,10 @@ app.post("/create-variant", async (req, res) => {
 // New contract: the browser sends order details only, never a price. The server prices the
 // order itself (pricing.js) and creates one variant at that price (variants.js).
 // Body: { location: "ship" | "la", sizes: [{ w, h, depth, fabric, surface, addon, qty }] }
-app.post("/v2/create-variant", async (req, res) => {
+// Each request creates a real variant, so cap how fast one client can make them.
+const createLimiter = rateLimit({ max: 10, windowMs: 60_000 });
+
+app.post("/v2/create-variant", createLimiter, async (req, res) => {
   // DECISION PENDING (Edgar): where base_price lives. For now it comes from the environment.
   const basePrice = Number(process.env.BASE_PRICE);
   if (!Number.isFinite(basePrice) || basePrice <= 0) {
@@ -145,6 +164,17 @@ app.post("/v2/create-variant", async (req, res) => {
     }
     res.status(500).json({ error: "Something went wrong. Please try again." });
   }
+});
+
+// Malformed or oversized JSON bodies: answer with JSON instead of Express's HTML error page.
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request is too large." });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Request body is not valid JSON." });
+  }
+  next(err);
 });
 
 // Start server
