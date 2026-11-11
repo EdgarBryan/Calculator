@@ -36,11 +36,11 @@
           <div class="row mb-3">
             <div class="col">
               <label class="form-label">Width (inches)</label>
-              <input type="number" id="width" class="form-control" min="8" max="200">
+              <input type="number" id="width" class="form-control" min="8" max="165">
             </div>
             <div class="col">
               <label class="form-label">Height (inches)</label>
-              <input type="number" id="height" class="form-control" min="8" max="200">
+              <input type="number" id="height" class="form-control" min="8" max="165">
             </div>
           </div>
 
@@ -132,13 +132,13 @@
       </div>
     </div>
 
-    <input type="hidden" name="properties[Location]" id="propLocation">
   </section>
 
   <!-- Hidden Add-to-Cart Form -->
   <form id="addToCartForm" action="/cart/add" method="post" class="d-none">
     <input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">
     <input type="hidden" name="quantity" value="1">
+    <input type="hidden" name="properties[Location]" id="propLocation">
     <input type="hidden" name="properties[All Sizes]" id="propAllSizes">
     <input type="hidden" name="properties[Total Price Including Shipping]" id="propCustomPrice">
   </form>
@@ -166,6 +166,12 @@
     const basePrice = {{ section.settings.base_price | json }};
 
     let isInLA = null;
+    // New York is local like L.A. (isInLA stays true) plus a flat surcharge.
+    let isNY = false;
+    // Orders over this size are not sold online (Edgar). Keep identical to MAX_DIMENSION in server/src/pricing.js.
+    const MAX_DIMENSION = 165;
+    const OVER_MAX_MESSAGE = 'Orders over 165" are not available online. Please email us for a quote.';
+    const NY_MULTIPLIER = 1.05; // keep identical to NY_MULTIPLIER in server/src/pricing.js (a test compares them)
     let selectedSizes = []; // array to store all sizes
 
     // ===================== SHIPPING TABLE ======================
@@ -330,15 +336,6 @@
       return 8 + (crossbars * 2);
     }
 
-    function calculateWeight(w,h,crossbars,tensioners){
-      const frameWeight = (w+w+h+h)*0.69;
-      const crossbarWeight = crossbars* (w-4) * 0.59;
-      const bracketsWeight = 5 + (crossbars>0 ? [0,2,6,10,14,18,22,26][crossbars]||0 : 0) + (tensioners>0 ? 4 : 0);
-      const tensionerWeight = tensioners *0.5;
-      const totalOz = frameWeight + crossbarWeight + bracketsWeight + tensionerWeight;
-      return totalOz*28.3495;
-    }
-
    // =================== Add Size Button ===================
 addSizeBtn.addEventListener("click", () => {
   const w = parseFloat(widthInput.value) || 0;
@@ -351,6 +348,7 @@ addSizeBtn.addEventListener("click", () => {
   const crossbars = parseInt(crossbarsInput.value) || 0;
 
   if (w < 8 || h < 8) { alert("Enter valid width/height"); return; }
+  if (w > MAX_DIMENSION || h > MAX_DIMENSION) { alert(OVER_MAX_MESSAGE); return; }
 
   const tensionerCount = addon === "Tensioner System" ? calculateTensionerCount(crossbars) : 0;
   const baseFramePrice = ((w*2*getRate(w)) + (h*2*getRate(h))) * basePrice * getDepthMultiplier(d);
@@ -367,6 +365,7 @@ addSizeBtn.addEventListener("click", () => {
 
   let unitPrice = baseFramePrice + fabricPrice + surfacePrice + addonPrice;
   if (!isInLA) unitPrice *= 0.8;
+  if (isNY) unitPrice *= NY_MULTIPLIER;
   const totalSizePrice = unitPrice * qty;
 
   // Save size object
@@ -441,29 +440,43 @@ function updateTotalPrice() {
       modalBox.style.minWidth="30%"; modalBox.style.minHeight="50%";modalBox.style.alignContent="center";
       modalBox.style.textAlign="center"; modalBox.style.boxShadow="0 6px 20px rgba(0,0,0,0.3)";
       modalBox.innerHTML = `
-        <h3 style="margin-bottom:10px;">Shipping or local to L.A.?</h3><br><br>
+        <h3 style="margin-bottom:10px;">Shipping to NY, shipping elsewhere, or local to L.A.?</h3><br><br>
         <button id="shipToMeBtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">Ship to me<br>(Unassembled)</button><br>or<br>
-        <button id="inLABtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">I'm in the L.A. area<br>(Pickup/Delivery)</button>
+        <button id="inLABtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">I'm in the L.A. area<br>(Pickup/Delivery)</button><br>or<br>
+        <button id="inNYBtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">I'm in the New York area<br>(Pickup/Delivery)</button>
       `;
       locationModal.appendChild(modalBox);
       document.body.appendChild(locationModal);
 
       document.getElementById("shipToMeBtn").addEventListener("click", ()=>{
-        isInLA=false; 
+        isInLA=false; isNY=false;
         fabricSelect.disabled=true; surfaceSelect.disabled=true;
         fabricSelect.value="N/A"; surfaceSelect.value="N/A";
         locationModal.remove();
       });
 
       document.getElementById("inLABtn").addEventListener("click", ()=>{
-        isInLA=true; 
+        isInLA=true; isNY=false;
         fabricSelect.disabled=false; 
+        updateSurfaceAvailability();
+        locationModal.remove();
+      });
+
+      document.getElementById("inNYBtn").addEventListener("click", ()=>{
+        isInLA=true; isNY=true;
+        fabricSelect.disabled=false;
         updateSurfaceAvailability();
         locationModal.remove();
       });
     });
 
-    // =================== ORDER BUTTON (unchanged) ===================
+    // =================== ORDER BUTTON ===================
+  // Server that prices the order and creates the variant. localhost is for testing on the
+  // dev store only; point this at the deployed server before the theme is published.
+  const CREATE_VARIANT_URL = "http://localhost:3000/v2/create-variant";
+  const ORDER_ERROR_MESSAGE = "We couldn't create your order. Please try again, or email us.";
+  const LOCATION_LABELS = { ship: "Ship to me", la: "L.A. area", ny: "New York area" };
+
   document.getElementById("orderNowBtn").addEventListener("click", async (e) => {
 
   const btn = e.target;
@@ -478,40 +491,55 @@ function updateTotalPrice() {
   btn.innerHTML = 'Processing... it may take a moment <span class="spinner-border spinner-border-sm"></span>';
   btn.disabled = true;
 
-  const finalPrice = customPriceInput.value;
-  const totalWeight = selectedSizes.reduce(
-    (acc, s) => acc + calculateWeight(s.w, s.h, s.crossbars, s.tensionerCount),
-    0
-  );
+  // Order details only. The server works out the price and weight itself, so none is sent.
+  const locationKey = isNY ? "ny" : (isInLA ? "la" : "ship");
+  const orderSizes = selectedSizes.map(s => ({
+    w: s.w, h: s.h, depth: s.d, fabric: s.f, surface: s.s, addon: s.addon, qty: s.qty
+  }));
 
-  const optionName = `CustomOption-${Date.now()}`;
+  let userMessage = ORDER_ERROR_MESSAGE;
 
   try {
-    const response = await fetch("https://varient-app.onrender.com/create-variant", {
+    const response = await fetch(CREATE_VARIANT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        product_id: {{ product.id }},
-        option_name: optionName,
-        price: finalPrice,
-        weight: totalWeight
-      })
+      body: JSON.stringify({ location: locationKey, sizes: orderSizes })
     });
 
     const data = await response.json();
 
-    if (data.variant) {
-      const addForm = document.getElementById("addToCartForm");
-      addForm.querySelector("input[name=id]").value = data.variant.id;
-      addForm.querySelector("input[name=quantity]").value = 1;
-      addForm.submit();
-    } else {
-      throw new Error("Variant creation failed");
+    if (!response.ok) {
+      console.error("Order request failed", response.status, data);
+      // 4xx replies carry a message meant for the customer (e.g. over 165", too many requests).
+      if (response.status < 500 && data.error) userMessage = data.error;
+      throw new Error(`Order request failed (${response.status})`);
     }
+
+    // The server's total is what gets charged. If it differs from the quote, show it and ask.
+    // The variant already exists at this point; if the customer declines it is left unused
+    // and the cleanup job removes it later.
+    const serverTotal = Number(data.total);
+    if (Math.abs(serverTotal - Number(customPriceInput.value)) > 0.01) {
+      priceEl.textContent = `$${serverTotal.toFixed(2)}`;
+      if (!confirm(`The final price for your order is $${serverTotal.toFixed(2)}. Continue to cart?`)) {
+        btn.innerText = originalText;
+        btn.disabled = false;
+        return;
+      }
+    }
+
+    document.getElementById("propLocation").value = LOCATION_LABELS[locationKey];
+    propAllSizes.value = data.properties_text;
+    customPriceInput.value = data.total;
+
+    const addForm = document.getElementById("addToCartForm");
+    addForm.querySelector("input[name=id]").value = data.variant_id;
+    addForm.querySelector("input[name=quantity]").value = 1;
+    addForm.submit();
 
   } catch (err) {
     console.error(err);
-    alert("Error creating variant");
+    alert(userMessage);
 
     // 🔁 Restore button if error
     btn.innerText = originalText;

@@ -20,6 +20,7 @@ import {
   MAX_DIMENSION,
   CONTACT_US_MESSAGE,
   getRate,
+  NY_MULTIPLIER,
 } from "../src/pricing.js";
 
 const BASE = 1;
@@ -234,6 +235,71 @@ describe("legacy behavior preserved (flagged, pending Edgar)", () => {
   test("row-1 shipping dip (40 for qty 1 above 30\") is kept", () => {
     const r = priceOrder({ location: "ship", sizes: [size({ w: 31, h: 20 })] }, BASE);
     assert.equal(r.shipping, 40);
+  });
+});
+
+describe("New York area (Edgar, October 2026)", () => {
+  const ny = (sizes) => priceOrder({ location: "ny", sizes }, BASE);
+  const la = (sizes) => priceOrder({ location: "la", sizes }, BASE);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+
+  test("total is the L.A. total shifted up 5%", () => {
+    const orders = [
+      [size()],
+      [size({ w: 47, h: 68 })],
+      [size({ w: 100, h: 60, fabric: "Fine Linen", surface: "Oil Prime", addon: "Tensioner System", qty: 3 })],
+      [size({ w: 30, h: 30, qty: 2 }), size({ w: 80, h: 44, addon: "Mobile Tensioner" })],
+    ];
+    for (const sizes of orders) near(ny(sizes).total, la(sizes).total * 1.05);
+  });
+
+  test("Edgar's worked example, 47 x 68: L.A. 303.82 becomes 319.01", () => {
+    assert.equal(ny([size({ w: 47, h: 68 })]).total.toFixed(2), "319.01");
+  });
+
+  test("local like L.A.: no shipping, fabric and surface are priced", () => {
+    const sizes = [size({ w: 60, h: 40, fabric: "Fine Linen", surface: "Oil Prime" })];
+    const r = ny(sizes);
+    assert.equal(r.shipping, 0);
+    assert.equal(r.sizes[0].f, "Fine Linen");
+    assert.equal(r.sizes[0].s, "Oil Prime");
+    near(r.sizes[0].unitPrice, la(sizes).sizes[0].unitPrice * 1.05);
+  });
+
+  test("per-size lines add up to the total and the properties text shows the NY price", () => {
+    const r = ny([size({ w: 47, h: 68, qty: 2 }), size({ w: 30, h: 30 })]);
+    near(r.sizes.reduce((sum, s) => sum + s.totalSizePrice, 0), r.total);
+    assert.ok(r.propertiesText.includes(`Unit Price: $${r.sizes[0].unitPrice.toFixed(2)}`));
+  });
+
+  test("weight does not change", () => {
+    const sizes = [size({ w: 47, h: 68 })];
+    assert.equal(ny(sizes).weightGrams, la(sizes).weightGrams);
+  });
+
+  test("browser NY_MULTIPLIER in the theme matches pricing.js", () => {
+    const liquid = readFileSync(
+      new URL("../../theme/sections/custom-stretcher-quote.liquid", import.meta.url),
+      "utf8"
+    );
+    const m = liquid.match(/const NY_MULTIPLIER = ([\d.]+);/);
+    assert.ok(m, "NY_MULTIPLIER not found in theme");
+    assert.equal(Number(m[1]), NY_MULTIPLIER);
+  });
+
+  test("browser MAX_DIMENSION in the theme matches pricing.js", () => {
+    const liquid = readFileSync(
+      new URL("../../theme/sections/custom-stretcher-quote.liquid", import.meta.url),
+      "utf8"
+    );
+    const m = liquid.match(/const MAX_DIMENSION = (\d+);/);
+    assert.ok(m, "MAX_DIMENSION not found in theme");
+    assert.equal(Number(m[1]), MAX_DIMENSION);
+  });
+
+  test("the 165 inch cap and other validation still apply", () => {
+    assert.throws(() => ny([size({ w: 170 })]), (e) => e.code === "DIM_TOO_LARGE");
+    assert.throws(() => ny([size({ w: 5 })]), (e) => e.code === "DIM_TOO_SMALL");
   });
 });
 

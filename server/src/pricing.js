@@ -14,6 +14,12 @@
 // applied to both, because the calculator has no price tier above 165" either way.
 export const MAX_DIMENSION = 165;
 
+// New York area orders cost 5% more than L.A. (Edgar, October 2026: "5% or so", total
+// shifted up 5%). Applied to each unit price so the per-size lines still add up to the total.
+// DECISION PENDING (Edgar): the exact percentage, and whether NY is local like L.A. (assumed:
+// fabric, surface and add-ons available, no shipping row, no 20% discount) or shipped.
+export const NY_MULTIPLIER = 1.05;
+
 // Minimum width/height, same as the browser check.
 export const MIN_DIMENSION = 8;
 
@@ -46,7 +52,7 @@ export const FABRICS = [
 ];
 export const SURFACES = ["N/A", "Clear Gesso", "Gesso (2 coats)", "Oil Prime"];
 export const ADDONS = ["None", "Tensioner System", "Mobile Tensioner"];
-export const LOCATIONS = ["ship", "la"];
+export const LOCATIONS = ["ship", "la", "ny"];
 
 // ===== Tables =====
 
@@ -268,7 +274,9 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
     throw new PricingError("INVALID_ORDER", "order must be an object", "order");
   }
   requireOneOf(order.location, LOCATIONS, "location");
-  const isInLA = order.location === "la";
+  // L.A. and New York are both local: fabric and surface are priced and there is no shipping.
+  const isLocal = order.location === "la" || order.location === "ny";
+  const isNY = order.location === "ny";
 
   if (!Array.isArray(order.sizes) || order.sizes.length === 0) {
     throw new PricingError("INVALID_SIZES", "Add at least one size", "sizes");
@@ -283,7 +291,7 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
 
   const sizes = order.sizes.map((raw, i) => {
     const v = validateSize(raw, i);
-    const { f, s } = effectiveOptions(v.fabric, v.surface, isInLA);
+    const { f, s } = effectiveOptions(v.fabric, v.surface, isLocal);
     const { w, h, qty } = v;
     const d = v.depth;
     const addon = v.addon;
@@ -297,7 +305,7 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
       surfacePrice = 0,
       addonPrice = 0;
 
-    if (isInLA) {
+    if (isLocal) {
       fabricPrice = w * h * getFabricRate(f);
       surfacePrice = w * h * getSurfaceRate(s);
     }
@@ -306,14 +314,15 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
     if (addon === "Mobile Tensioner") addonPrice = MOBILE_TENSIONER_PRICE;
 
     let unitPrice = baseFramePrice + fabricPrice + surfacePrice + addonPrice;
-    if (!isInLA) unitPrice *= 0.8;
+    if (!isLocal) unitPrice *= 0.8;
+    if (isNY) unitPrice *= NY_MULTIPLIER;
     const totalSizePrice = unitPrice * qty;
 
     return { w, h, d, f, s, addon, qty, crossbars, tensionerCount, unitPrice, totalSizePrice };
   });
 
   const subtotal = sizes.reduce((sum, s) => sum + s.totalSizePrice, 0);
-  const shipping = isInLA ? 0 : getShippingPrice(sizes);
+  const shipping = isLocal ? 0 : getShippingPrice(sizes);
   const total = subtotal + shipping;
 
   // Weight: one per size row, not multiplied by qty (legacy behavior, flagged in CLAUDE.md).
