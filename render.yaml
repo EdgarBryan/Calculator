@@ -1,0 +1,33 @@
+# Render blueprint for the STAGING server: free plan, pointed at the dev store only.
+# Production is a separate service in Edgar's Render account: copy this file, change the
+# name, plan and values, and give it his production app's credentials.
+#
+# Secrets use `sync: false`, so Render asks for them when the blueprint is created.
+# They are never written in this file. PORT is set by Render.
+services:
+  - type: web
+    name: lite-metal-calculator-staging
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: SHOPIFY_SHOP
+        value: litemetal-staging
+      - key: SHOPIFY_API_VERSION
+        value: "2026-10"
+      - key: CALCULATOR_PRODUCT_ID
+        value: "10400009289986"
+      - key: BASE_PRICE
+        value: "1"
+      - key: ALLOWED_ORIGINS
+        value: https://litemetal-staging.myshopify.com
+      # Cleanup sweep: runs daily but only reports (dry run) until SWEEP_DRY_RUN=false.
+      - key: SWEEP_ENABLED
+        value: "true"
+      - key: SHOPIFY_CLIENT_ID
+        sync: false
+      - key: SHOPIFY_CLIENT_SECRET
+        sync: false
