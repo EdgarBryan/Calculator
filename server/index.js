@@ -6,6 +6,7 @@ import { priceOrder, PricingError } from "./src/pricing.js";
 import { createCalculatorVariant } from "./src/variants.js";
 import { ShopifyError } from "./src/shopify.js";
 import { rateLimit } from "./src/rate-limit.js";
+import { startDailySweep } from "./src/sweep.js";
 
 const app = express();
 
@@ -181,3 +182,7 @@ app.use((err, req, res, next) => {
 // Start server
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`✅ Server running on port ${PORT}`));
+
+// Daily cleanup of old calculator variants. Off unless SWEEP_ENABLED=true, and a dry run
+// (report only) unless SWEEP_DRY_RUN=false. See src/sweep.js.
+if (process.env.SWEEP_ENABLED === "true") startDailySweep();

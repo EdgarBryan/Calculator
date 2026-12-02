@@ -1,6 +1,6 @@
 import { adminGraphql, assertNoUserErrors, ShopifyError } from "./shopify.js";
 
-function productGid() {
+export function productGid() {
     const id = process.env.CALCULATOR_PRODUCT_ID;
     if (!id) throw new ShopifyError("CONFIG", "Missing env var: CALCULATOR_PRODUCT_ID");
     return `gid://shopify/Product/${id}`;
