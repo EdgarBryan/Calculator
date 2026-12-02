@@ -139,6 +139,7 @@
     <input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">
     <input type="hidden" name="quantity" value="1">
     <input type="hidden" name="properties[Location]" id="propLocation">
+    <input type="hidden" name="properties[Pickup or delivery]" id="propFulfillment">
     <input type="hidden" name="properties[All Sizes]" id="propAllSizes">
     <input type="hidden" name="properties[Total Price Including Shipping]" id="propCustomPrice">
   </form>
@@ -168,6 +169,8 @@
     let isInLA = null;
     // New York is local like L.A. (isInLA stays true) plus a flat surcharge.
     let isNY = false;
+    // L.A. and New York customers choose pickup or delivery; delivery adds the shipping table amount.
+    let isDelivery = false;
     // Orders over this size are not sold online (Edgar). Keep identical to MAX_DIMENSION in server/src/pricing.js.
     const MAX_DIMENSION = 165;
     const OVER_MAX_MESSAGE = 'Orders over 165" are not available online. Please email us for a quote.';
@@ -191,9 +194,9 @@
   ];
 
 
-    // Get shipping based on largest dimension + total qty
+    // Get shipping (or local delivery) based on largest dimension + total qty
     function getShippingPrice() {
-      if (isInLA) return 0;
+      if (isInLA && !isDelivery) return 0;
 
       if (selectedSizes.length === 0) return 0;
 
@@ -203,8 +206,8 @@
       // Total quantity
       const totalQty = selectedSizes.reduce((sum, s) => sum + s.qty, 0);
 
-      // Find row
-      const row = shippingTable.find(r => largestDim >= r.min && largestDim <= r.max);
+      // Find row. A size between two rows (e.g. 30.5") uses the lower row (Edgar).
+      const row = shippingTable.filter(r => largestDim >= r.min).pop();
       if (!row) return 0;
 
       // If qty exceeds defined values → use last value
@@ -448,8 +451,25 @@ function updateTotalPrice() {
       locationModal.appendChild(modalBox);
       document.body.appendChild(locationModal);
 
+      // L.A. and New York customers then choose pickup or delivery.
+      function askPickupOrDelivery() {
+        modalBox.innerHTML = `
+          <h3 style="margin-bottom:10px;">Pickup or delivery?</h3><br><br>
+          <button id="pickupBtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">Pickup</button><br>or<br>
+          <button id="deliveryBtn" style="margin: 5px;padding: 8px 30px;border: none;background: #1e1e1e;color: #fff;border-radius: 0px;cursor: pointer;font-size: 14px;width: 220px;">Contact me about delivery options<br>(delivery charge added to your total)</button>
+        `;
+        document.getElementById("pickupBtn").addEventListener("click", ()=>{
+          isDelivery=false;
+          locationModal.remove();
+        });
+        document.getElementById("deliveryBtn").addEventListener("click", ()=>{
+          isDelivery=true;
+          locationModal.remove();
+        });
+      }
+
       document.getElementById("shipToMeBtn").addEventListener("click", ()=>{
-        isInLA=false; isNY=false;
+        isInLA=false; isNY=false; isDelivery=false;
         fabricSelect.disabled=true; surfaceSelect.disabled=true;
         fabricSelect.value="N/A"; surfaceSelect.value="N/A";
         locationModal.remove();
@@ -459,14 +479,14 @@ function updateTotalPrice() {
         isInLA=true; isNY=false;
         fabricSelect.disabled=false; 
         updateSurfaceAvailability();
-        locationModal.remove();
+        askPickupOrDelivery();
       });
 
       document.getElementById("inNYBtn").addEventListener("click", ()=>{
         isInLA=true; isNY=true;
         fabricSelect.disabled=false;
         updateSurfaceAvailability();
-        locationModal.remove();
+        askPickupOrDelivery();
       });
     });
 
@@ -476,6 +496,7 @@ function updateTotalPrice() {
   const CREATE_VARIANT_URL = "http://localhost:3000/v2/create-variant";
   const ORDER_ERROR_MESSAGE = "We couldn't create your order. Please try again, or email us.";
   const LOCATION_LABELS = { ship: "Ship to me", la: "L.A. area", ny: "New York area" };
+  const FULFILLMENT_LABELS = { pickup: "Pickup", delivery: "Delivery" };
 
   document.getElementById("orderNowBtn").addEventListener("click", async (e) => {
 
@@ -493,6 +514,8 @@ function updateTotalPrice() {
 
   // Order details only. The server works out the price and weight itself, so none is sent.
   const locationKey = isNY ? "ny" : (isInLA ? "la" : "ship");
+  // Only local (L.A. / New York) orders choose pickup or delivery; ship orders send none.
+  const fulfillmentKey = isInLA ? (isDelivery ? "delivery" : "pickup") : null;
   const orderSizes = selectedSizes.map(s => ({
     w: s.w, h: s.h, depth: s.d, fabric: s.f, surface: s.s, addon: s.addon, qty: s.qty
   }));
@@ -503,7 +526,7 @@ function updateTotalPrice() {
     const response = await fetch(CREATE_VARIANT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ location: locationKey, sizes: orderSizes })
+      body: JSON.stringify({ location: locationKey, fulfillment: fulfillmentKey || undefined, sizes: orderSizes })
     });
 
     const data = await response.json();
@@ -529,6 +552,7 @@ function updateTotalPrice() {
     }
 
     document.getElementById("propLocation").value = LOCATION_LABELS[locationKey];
+    document.getElementById("propFulfillment").value = fulfillmentKey ? FULFILLMENT_LABELS[fulfillmentKey] : "";
     propAllSizes.value = data.properties_text;
     customPriceInput.value = data.total;
 

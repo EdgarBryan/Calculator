@@ -137,7 +137,7 @@ app.post("/v2/create-variant", createLimiter, async (req, res) => {
   try {
     // Any price, weight or product_id in the body is ignored on purpose.
     const priced = priceOrder(
-      { location: req.body?.location, sizes: req.body?.sizes },
+      { location: req.body?.location, fulfillment: req.body?.fulfillment, sizes: req.body?.sizes },
       basePrice
     );
 
@@ -151,6 +151,7 @@ app.post("/v2/create-variant", createLimiter, async (req, res) => {
       variant_id: variantGid.split("/").pop(),
       total: priced.totalDisplay,
       shipping: priced.shipping,
+      delivery: priced.delivery,
       sizes: priced.sizes,
       properties_text: priced.propertiesText,
     });

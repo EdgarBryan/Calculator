@@ -30,12 +30,6 @@ export const MAX_QTY_PER_SIZE = null;
 // Abuse guard, not a business rule: max number of size rows in one order.
 export const MAX_SIZES_PER_ORDER = 50;
 
-// DECISION PENDING (Edgar): fractional sizes that fall between SHIPPING tiers (rate tiers
-// are settled, see RATE_TIERS).
-//   'legacy'    -> shipping returns $0 (old behavior)
-//   'next-tier' -> use the first row whose upper bound covers the value
-export const TIER_GAP_BEHAVIOR = "legacy";
-
 export const CONTACT_US_MESSAGE =
   'Orders over 165" are not available online. Please email us for a quote.';
 
@@ -53,6 +47,8 @@ export const FABRICS = [
 export const SURFACES = ["N/A", "Clear Gesso", "Gesso (2 coats)", "Oil Prime"];
 export const ADDONS = ["None", "Tensioner System", "Mobile Tensioner"];
 export const LOCATIONS = ["ship", "la", "ny"];
+// Only for local orders (L.A. and New York). Missing means pickup, so older callers still work.
+export const FULFILLMENTS = ["pickup", "delivery"];
 
 // ===== Tables =====
 
@@ -174,17 +170,20 @@ export function getShippingPrice(sizes) {
   const largestDim = Math.max(...sizes.map((s) => Math.max(s.w, s.h)));
   const totalQty = sizes.reduce((sum, s) => sum + s.qty, 0);
 
-  let row;
-  if (TIER_GAP_BEHAVIOR === "next-tier") {
-    row = SHIPPING_TABLE.find((r) => largestDim <= r.max);
-  } else {
-    row = SHIPPING_TABLE.find((r) => largestDim >= r.min && largestDim <= r.max);
-  }
+  // Edgar (November 2026): a size between two rows, like 30.5", uses the lower row, so no
+  // order ships free. The legacy lookup returned $0 for these sizes.
+  const row = SHIPPING_TABLE.filter((r) => largestDim >= r.min).pop();
   if (!row) return 0;
 
   const index = totalQty - 1;
   if (index >= row.values.length) return row.values[row.values.length - 1];
   return row.values[index];
+}
+
+// Local delivery (L.A. or New York) is charged on top of the quote, after the New York 5%,
+// using the same shipping table (Edgar, November 2026). Swap the body to change it.
+export function getDeliveryCharge(sizes) {
+  return getShippingPrice(sizes);
 }
 
 // Surface and fabric are forced the same way the browser form does it.
@@ -264,9 +263,14 @@ function validateSize(raw, i) {
 // order: { location: "ship" | "la", sizes: [{ w, h, depth, fabric, surface, addon, qty }] }
 // basePrice: the store's "Base Price per Inch" (currently 1). Supplied by the caller.
 // Never reads a price from the client. Throws PricingError on bad input.
-// options.getRate exists so the parity tests can run the legacy rate table; production
+// options.getRate and options.getShippingPrice exist so the parity tests can run the legacy
+// rate table and shipping lookup; production
 // callers never pass it.
-export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {}) {
+export function priceOrder(
+  order,
+  basePrice,
+  { getRate: rateOf = getRate, getShippingPrice: shippingOf = getShippingPrice } = {}
+) {
   if (typeof basePrice !== "number" || !Number.isFinite(basePrice) || basePrice <= 0) {
     throw new PricingError("INVALID_BASE_PRICE", "basePrice must be a positive number", "basePrice");
   }
@@ -277,6 +281,13 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
   // L.A. and New York are both local: fabric and surface are priced and there is no shipping.
   const isLocal = order.location === "la" || order.location === "ny";
   const isNY = order.location === "ny";
+
+  // Pickup or delivery only applies to local orders; "ship" has its own shipping charge.
+  let fulfillment = null;
+  if (isLocal) {
+    fulfillment = order.fulfillment === undefined ? "pickup" : order.fulfillment;
+    requireOneOf(fulfillment, FULFILLMENTS, "fulfillment");
+  }
 
   if (!Array.isArray(order.sizes) || order.sizes.length === 0) {
     throw new PricingError("INVALID_SIZES", "Add at least one size", "sizes");
@@ -322,8 +333,9 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
   });
 
   const subtotal = sizes.reduce((sum, s) => sum + s.totalSizePrice, 0);
-  const shipping = isLocal ? 0 : getShippingPrice(sizes);
-  const total = subtotal + shipping;
+  const shipping = isLocal ? 0 : shippingOf(sizes);
+  const delivery = fulfillment === "delivery" ? getDeliveryCharge(sizes) : 0;
+  const total = subtotal + shipping + delivery;
 
   // Weight: one per size row, not multiplied by qty (legacy behavior, flagged in CLAUDE.md).
   const weightGrams = sizes.reduce(
@@ -355,6 +367,8 @@ export function priceOrder(order, basePrice, { getRate: rateOf = getRate } = {})
     sizes,
     subtotal,
     shipping,
+    fulfillment,
+    delivery,
     total,
     // Price to charge, in cents-exact decimal form (what the customer sees via toFixed(2)).
     totalDisplay: total.toFixed(2),

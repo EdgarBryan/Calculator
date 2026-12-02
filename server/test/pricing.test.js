@@ -9,6 +9,7 @@ import {
   legacyEffectiveOptions,
   legacyCrossbars,
   getRate as legacyGetRate,
+  getShippingPrice as legacyGetShippingPrice,
 } from "./legacy/legacy-pricing.js";
 import {
   priceOrder,
@@ -21,6 +22,8 @@ import {
   CONTACT_US_MESSAGE,
   getRate,
   NY_MULTIPLIER,
+  getShippingPrice,
+  SHIPPING_TABLE,
 } from "../src/pricing.js";
 
 const BASE = 1;
@@ -46,9 +49,13 @@ function legacyOrder(order, basePrice = BASE) {
   return { sizes, ...t, weight: legacyTotalWeight(sizes) };
 }
 
-// Parity checks everything except the rate table, which Edgar changed in Oct 2026, so the
-// legacy rates are injected. The new rates have their own tests below.
-const LEGACY_RATES = { getRate: legacyGetRate };
+// Parity checks everything except the rate table (changed Oct 2026) and the lookup for sizes
+// between shipping rows (changed Nov 2026), so the legacy versions are injected. The new
+// behavior has its own tests below.
+const LEGACY_RATES = {
+  getRate: legacyGetRate,
+  getShippingPrice: (sizes) => legacyGetShippingPrice(false, sizes),
+};
 
 function assertParity(order, basePrice = BASE) {
   const got = priceOrder(order, basePrice, LEGACY_RATES);
@@ -225,13 +232,41 @@ describe("new rate table (Edgar, October 2026)", () => {
   });
 });
 
-describe("legacy behavior preserved (flagged, pending Edgar)", () => {
-  test("fractional size between shipping tiers still ships $0 (legacy)", () => {
-    // 30.5" falls between rows [0-30] and [31-45]. DECISION PENDING.
-    const r = priceOrder({ location: "ship", sizes: [size({ w: 30.5, h: 20 })] }, BASE);
-    assert.equal(r.shipping, 0);
+describe("shipping for sizes between rows rounds down (Edgar, November 2026)", () => {
+  const ship = (sizes) => getShippingPrice(sizes);
+
+  test("each gap size uses the row below it", () => {
+    // [largest side, quantity-1 price of the row below]
+    const cases = [
+      [30.5, 60], [45.5, 40], [55.5, 45], [65.5, 80], [75.5, 80], [85.5, 80],
+      [95.5, 265], [108.5, 270], [120.5, 270], [134.5, 300], [150.5, 300],
+    ];
+    for (const [v, want] of cases) assert.equal(ship([size({ w: v, h: 20 })]), want, `size ${v}`);
   });
 
+  test("whole-number edges are unchanged", () => {
+    assert.equal(ship([size({ w: 30, h: 20 })]), 60);
+    assert.equal(ship([size({ w: 31, h: 20 })]), 40);
+    assert.equal(ship([size({ w: 165, h: 20 })]), 300);
+  });
+
+  test("the quantity column of the lower row is used", () => {
+    assert.equal(ship([size({ w: 30.5, h: 20, qty: 4 })]), 80); // row 0-30, quantity 4
+  });
+
+  test("no size from 8 to 165 inches ships free", () => {
+    for (let v = 8; v <= 165; v += 0.25) {
+      assert.ok(ship([size({ w: v, h: 8 })]) > 0, `size ${v}`);
+    }
+  });
+
+  test("a ship order in a gap pays the lower row", () => {
+    const r = priceOrder({ location: "ship", sizes: [size({ w: 30.5, h: 20 })] }, BASE);
+    assert.equal(r.shipping, 60);
+  });
+});
+
+describe("legacy behavior preserved (flagged, pending Edgar)", () => {
   test("row-1 shipping dip (40 for qty 1 above 30\") is kept", () => {
     const r = priceOrder({ location: "ship", sizes: [size({ w: 31, h: 20 })] }, BASE);
     assert.equal(r.shipping, 40);
@@ -300,6 +335,103 @@ describe("New York area (Edgar, October 2026)", () => {
   test("the 165 inch cap and other validation still apply", () => {
     assert.throws(() => ny([size({ w: 170 })]), (e) => e.code === "DIM_TOO_LARGE");
     assert.throws(() => ny([size({ w: 5 })]), (e) => e.code === "DIM_TOO_SMALL");
+  });
+});
+
+describe("local delivery for L.A. and New York (Edgar, November 2026)", () => {
+  const price = (location, fulfillment, sizes) =>
+    priceOrder({ location, fulfillment, sizes }, BASE);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  const one = [size()]; // 20 x 24, quantity 1: shipping row 0-30 = $60
+
+  test("L.A. delivery adds the shipping table amount to the pickup quote", () => {
+    const pickup = price("la", "pickup", one);
+    const delivery = price("la", "delivery", one);
+    assert.equal(delivery.delivery, 60);
+    assert.equal(delivery.shipping, 0);
+    near(delivery.total, pickup.total + 60);
+    assert.equal(delivery.total.toFixed(2), "156.80");
+  });
+
+  test("New York delivery is added after the 5%, so it is not multiplied", () => {
+    const pickup = price("ny", "pickup", one);
+    const delivery = price("ny", "delivery", one);
+    near(pickup.total, 96.8 * 1.05);
+    near(delivery.total, pickup.total + 60);
+    assert.equal(delivery.total.toFixed(2), "161.64");
+  });
+
+  test("delivery uses the largest side and total quantity across all sizes", () => {
+    const sizes = [size({ w: 47, h: 68, qty: 2 }), size({ w: 30, h: 30, qty: 3 })];
+    const r = price("ny", "delivery", sizes);
+    assert.equal(r.delivery, getShippingPrice(r.sizes));
+    near(r.total, r.subtotal + r.delivery);
+  });
+
+  test("missing fulfillment means pickup, with no delivery charge", () => {
+    const r = priceOrder({ location: "la", sizes: one }, BASE);
+    assert.equal(r.fulfillment, "pickup");
+    assert.equal(r.delivery, 0);
+  });
+
+  test("ship orders ignore fulfillment and are charged shipping once", () => {
+    const a = price("ship", undefined, one);
+    const b = price("ship", "delivery", one);
+    assert.equal(b.total, a.total);
+    assert.equal(b.delivery, 0);
+    assert.equal(b.fulfillment, null);
+    assert.equal(b.shipping, 60);
+  });
+
+  test("browser shipping/delivery code in the theme matches the server", () => {
+    const liquid = readFileSync(
+      new URL("../../theme/sections/custom-stretcher-quote.liquid", import.meta.url),
+      "utf8"
+    );
+    const table = liquid.match(/const shippingTable = \[[\s\S]*?\n  \];/);
+    const fn = liquid.match(/function getShippingPrice\(\) \{[\s\S]*?\n    \}/);
+    assert.ok(table && fn, "shipping code not found in theme");
+    const browser = new Function(
+      "isInLA", "isDelivery", "selectedSizes",
+      `${table[0]}\n${fn[0]}\nreturn getShippingPrice();`
+    );
+
+    const orders = [
+      [size()],
+      [size({ w: 47, h: 68, qty: 2 }), size({ w: 30, h: 30, qty: 3 })],
+      [size({ w: 100, h: 90, qty: 12 })],
+      [size({ w: 165, h: 20 })],
+      [size({ w: 31, h: 31 }), size({ w: 55, h: 8, qty: 5 }), size({ w: 12, h: 12, qty: 4 })],
+      [size({ w: 30.5, h: 20 })],
+      [size({ w: 45.5, h: 45.5, qty: 2 }), size({ w: 120.5, h: 10 })],
+    ];
+    const cases = [
+      ["ship", undefined, false, false],
+      ["la", "pickup", true, false],
+      ["la", "delivery", true, true],
+      ["ny", "pickup", true, false],
+      ["ny", "delivery", true, true],
+    ];
+    for (const sizes of orders) {
+      for (const [location, fulfillment, isInLA, isDelivery] of cases) {
+        const r = priceOrder({ location, fulfillment, sizes }, BASE);
+        const browserCharge = browser(isInLA, isDelivery, sizes.map((s) => ({ w: s.w, h: s.h, qty: s.qty })));
+        assert.equal(browserCharge, r.shipping + r.delivery, `${location}/${fulfillment}`);
+      }
+    }
+    assert.deepEqual(
+      Function(`${table[0]}; return shippingTable;`)(),
+      SHIPPING_TABLE
+    );
+  });
+
+  test("an unknown fulfillment is rejected for local orders", () => {
+    for (const bad of ["courier", "", null, 5]) {
+      assert.throws(
+        () => price("la", bad, one),
+        (e) => e instanceof PricingError && e.field === "fulfillment"
+      );
+    }
   });
 });
 
