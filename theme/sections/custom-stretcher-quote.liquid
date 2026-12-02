@@ -498,6 +498,27 @@ function updateTotalPrice() {
   const LOCATION_LABELS = { ship: "Ship to me", la: "L.A. area", ny: "New York area" };
   const FULFILLMENT_LABELS = { pickup: "Pickup", delivery: "Delivery" };
 
+  // A variant that was just created can take a moment to become sellable in the storefront,
+  // so the first add-to-cart can fail with a 422 "sold out" reply. Retry briefly, then give up.
+  const CART_RETRY_DELAYS_MS = [400, 800, 1200, 2000, 3000];
+  async function addToCartWithRetry(form) {
+    const root = (window.Shopify && Shopify.routes && Shopify.routes.root) || "/";
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${root}cart/add.js`, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { Accept: "application/json" }
+      });
+      if (res.ok) return;
+      const body = await res.json().catch(() => ({}));
+      if (res.status !== 422 || attempt >= CART_RETRY_DELAYS_MS.length) {
+        console.error("Add to cart failed", res.status, body);
+        throw new Error(`Add to cart failed (${res.status})`);
+      }
+      await new Promise(resolve => setTimeout(resolve, CART_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+
   document.getElementById("orderNowBtn").addEventListener("click", async (e) => {
 
   const btn = e.target;
@@ -559,7 +580,8 @@ function updateTotalPrice() {
     const addForm = document.getElementById("addToCartForm");
     addForm.querySelector("input[name=id]").value = data.variant_id;
     addForm.querySelector("input[name=quantity]").value = 1;
-    addForm.submit();
+    await addToCartWithRetry(addForm);
+    window.location.href = `${(window.Shopify && Shopify.routes && Shopify.routes.root) || "/"}cart`;
 
   } catch (err) {
     console.error(err);

@@ -11,6 +11,6 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/pricing.test.js test/rate-limit.test.js"
+    "test": "node --test test/pricing.test.js test/rate-limit.test.js test/cart-retry.test.js"
   }
 }
