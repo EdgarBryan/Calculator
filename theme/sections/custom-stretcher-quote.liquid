@@ -491,9 +491,10 @@ function updateTotalPrice() {
     });
 
     // =================== ORDER BUTTON ===================
-  // Server that prices the order and creates the variant. localhost is for testing on the
-  // dev store only; point this at the deployed server before the theme is published.
-  const CREATE_VARIANT_URL = "http://localhost:3000/v2/create-variant";
+  // Server that prices the order and creates the variant. This is the STAGING server (dev
+  // store only). Before the theme is published on Edgar's store, point it at his production
+  // server. For local testing use http://localhost:3000/v2/create-variant (Chrome only).
+  const CREATE_VARIANT_URL = "https://lite-metal-calculator-staging.onrender.com/v2/create-variant";
   const ORDER_ERROR_MESSAGE = "We couldn't create your order. Please try again, or email us.";
   const LOCATION_LABELS = { ship: "Ship to me", la: "L.A. area", ny: "New York area" };
   const FULFILLMENT_LABELS = { pickup: "Pickup", delivery: "Delivery" };
@@ -515,6 +516,26 @@ function updateTotalPrice() {
         console.error("Add to cart failed", res.status, body);
         throw new Error(`Add to cart failed (${res.status})`);
       }
+      await new Promise(resolve => setTimeout(resolve, CART_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+
+  // Shopify can accept the add before the storefront has the new variant's name and price.
+  // The cart then shows a blank $0.00 line until its data catches up. Wait for a real price
+  // before sending the customer to the cart. Returns false if it never showed up.
+  async function waitForCartPrice(variantId) {
+    const root = (window.Shopify && Shopify.routes && Shopify.routes.root) || "/";
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${root}cart.js?t=${Date.now()}`, {
+        cache: "no-store",
+        headers: { Accept: "application/json" }
+      });
+      if (res.ok) {
+        const cart = await res.json();
+        const line = cart.items.find(item => String(item.variant_id) === String(variantId));
+        if (line && line.price > 0) return true;
+      }
+      if (attempt >= CART_RETRY_DELAYS_MS.length) return false;
       await new Promise(resolve => setTimeout(resolve, CART_RETRY_DELAYS_MS[attempt]));
     }
   }
@@ -581,6 +602,9 @@ function updateTotalPrice() {
     addForm.querySelector("input[name=id]").value = data.variant_id;
     addForm.querySelector("input[name=quantity]").value = 1;
     await addToCartWithRetry(addForm);
+    if (!(await waitForCartPrice(data.variant_id))) {
+      console.warn("Cart line still has no price after waiting; continuing to the cart anyway");
+    }
     window.location.href = `${(window.Shopify && Shopify.routes && Shopify.routes.root) || "/"}cart`;
 
   } catch (err) {
