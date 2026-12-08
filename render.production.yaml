@@ -1,0 +1,41 @@
+# Render blueprint for the PRODUCTION server, in Edgar's own Render account.
+# When creating the Blueprint in Render, set "Blueprint Path" to render.production.yaml.
+# (render.yaml, the default, is the staging blueprint for the dev store.)
+#
+# Secrets use `sync: false`, so Render asks for them when the blueprint is created.
+# They are never written in this file. PORT is set by Render.
+#
+# LEGACY_ADMIN_TOKEN is deliberately absent: the old /create-variant route stays disabled
+# here, and the old developer's token must never be copied into Edgar's new service.
+services:
+  - type: web
+    name: lite-metal-calculator
+    runtime: node
+    plan: starter # always on (no cold starts); the free plan sleeps when idle
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: SHOPIFY_SHOP
+        value: 6bc1e6-f0
+      - key: SHOPIFY_API_VERSION
+        value: "2026-10"
+      - key: CALCULATOR_PRODUCT_ID
+        value: "10211240378642"
+      - key: BASE_PRICE
+        value: "1"
+      # Only these sites may call the server from a browser. Add a new origin here if the
+      # store ever uses another domain.
+      - key: ALLOWED_ORIGINS
+        value: https://lite-metal.com,https://www.lite-metal.com,https://6bc1e6-f0.myshopify.com
+      # Cleanup sweep: runs daily but only REPORTS until SWEEP_DRY_RUN is set to "false".
+      # Leave it on dry run for a few days after launch and read the logs first.
+      - key: SWEEP_ENABLED
+        value: "true"
+      - key: SWEEP_DRY_RUN
+        value: "true"
+      - key: SHOPIFY_CLIENT_ID
+        sync: false
+      - key: SHOPIFY_CLIENT_SECRET
+        sync: false
