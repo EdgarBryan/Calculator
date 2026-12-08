@@ -12,8 +12,8 @@ import {
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-20T12:00:00Z");
 const ago = (days) => new Date(NOW - days * DAY).toISOString();
-const CONFIG = { dryRun: false, minAgeDays: 14, graceDays: 7, maxDeletes: 200 };
-const rules = { now: NOW, minAgeDays: 14, graceDays: 7 };
+const CONFIG = { dryRun: false, minAgeDays: 14, graceDays: 30, maxDeletes: 200 };
+const rules = { now: NOW, minAgeDays: 14, graceDays: 30 };
 
 const variant = (id, daysOld, title = `CustomOption-${id}`) => ({ id, title, createdAt: ago(daysOld) });
 const order = (name, variantIds, finishedDaysAgo = null) => ({
@@ -50,9 +50,9 @@ describe("planSweep", () => {
     assert.match(plan.keep[0].reason, /unfinished order #1/);
   });
 
-  test("keeps a variant for a week after its order was fulfilled, then removes it", () => {
-    const orders = [order("#2", ["a"], 6), order("#3", ["b"], 8)];
-    const plan = planSweep({ ...rules, variants: [variant("a", 30), variant("b", 30)], orders });
+  test("keeps a variant for 30 days after its order was fulfilled, then removes it", () => {
+    const orders = [order("#2", ["a"], 29), order("#3", ["b"], 31)];
+    const plan = planSweep({ ...rules, variants: [variant("a", 45), variant("b", 45)], orders });
     assert.deepEqual(keptIds(plan), ["a"]);
     assert.deepEqual(removedIds(plan), ["b"]);
   });
@@ -232,7 +232,7 @@ describe("reading from Shopify (fake API)", () => {
 describe("config", () => {
   test("defaults, dry run on unless explicitly turned off", () => {
     for (const k of ["SWEEP_DRY_RUN", "SWEEP_MIN_AGE_DAYS", "SWEEP_GRACE_DAYS", "SWEEP_MAX_DELETES"]) delete process.env[k];
-    assert.deepEqual(readConfig(), { dryRun: true, minAgeDays: 14, graceDays: 7, maxDeletes: 200 });
+    assert.deepEqual(readConfig(), { dryRun: true, minAgeDays: 14, graceDays: 30, maxDeletes: 200 });
     process.env.SWEEP_DRY_RUN = "false";
     process.env.SWEEP_MIN_AGE_DAYS = "30";
     assert.equal(readConfig().dryRun, false);

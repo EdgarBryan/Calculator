@@ -14,11 +14,10 @@
 // applied to both, because the calculator has no price tier above 165" either way.
 export const MAX_DIMENSION = 165;
 
-// New York area orders cost 5% more than L.A. (Edgar, October 2026: "5% or so", total
-// shifted up 5%). Applied to each unit price so the per-size lines still add up to the total.
-// DECISION PENDING (Edgar): the exact percentage, and whether NY is local like L.A. (assumed:
-// fabric, surface and add-ons available, no shipping row, no 20% discount) or shipped.
-export const NY_MULTIPLIER = 1.05;
+// New York area orders cost the same as L.A. (Edgar, 2026-12-08: "keep New York the same as
+// LA"). It was 1.05 until then. Kept as its own constant and location so a New York
+// surcharge can come back by changing one number. Applied to each unit price.
+export const NY_MULTIPLIER = 1;
 
 // Minimum width/height, same as the browser check.
 export const MIN_DIMENSION = 8;
@@ -55,8 +54,8 @@ export const FULFILLMENTS = ["pickup", "delivery"];
 // [min, max, values by total quantity 1..n]
 export const SHIPPING_TABLE = [
   { min: 0, max: 30, values: [60, 60, 60, 80, 80, 80, 100, 115, 115, 115] },
-  { min: 31, max: 45, values: [40, 40, 55, 70, 90, 115, 130, 140, 175] },
-  { min: 46, max: 55, values: [45, 70, 80, 80, 115, 130, 150, 175] },
+  { min: 31, max: 45, values: [60, 40, 55, 70, 90, 115, 130, 140, 175] },
+  { min: 46, max: 55, values: [60, 70, 80, 80, 115, 130, 150, 175] },
   { min: 56, max: 65, values: [80, 80, 90, 115, 130, 150, 175] },
   { min: 66, max: 75, values: [80, 85, 85, 115, 130, 150, 300] },
   { min: 76, max: 85, values: [80, 115, 115, 115, 288, 300] },
@@ -71,10 +70,8 @@ export const SHIPPING_TABLE = [
 // Frame rate per side length, from Edgar's "New Rules update October 2026" (L.A. prices;
 // ship-to-me is 20% off these). A length uses the first tier whose max covers it, so
 // fractional sizes like 35.5 fall into the next tier up (35.01-46 -> 1.17).
-// DECISION PENDING (Edgar): his sheet lists the 1.65 tier as starting at 101.01, which
-// overlaps the 1.55 tier (96.01-102). Assumed a typo for 102.01, as in the old rules.
-// DECISION PENDING (Edgar): his sheet leaves 148.01 uncovered (last tier starts 148.02).
-// Assumed 148.01 and up is 2.2.
+// Confirmed by Edgar 2026-12-08: the 1.65 tier starts at 102.01 (his sheet's 101.01 was a
+// typo) and the top tier starts at 148.01 (his sheet's 148.02 left 148.01 uncovered).
 export const RATE_TIERS = [
   { max: 35, rate: 1.1 },
   { max: 46, rate: 1.17 },

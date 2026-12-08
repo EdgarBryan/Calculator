@@ -238,7 +238,7 @@ describe("shipping for sizes between rows rounds down (Edgar, November 2026)", (
   test("each gap size uses the row below it", () => {
     // [largest side, quantity-1 price of the row below]
     const cases = [
-      [30.5, 60], [45.5, 40], [55.5, 45], [65.5, 80], [75.5, 80], [85.5, 80],
+      [30.5, 60], [45.5, 60], [55.5, 60], [65.5, 80], [75.5, 80], [85.5, 80],
       [95.5, 265], [108.5, 270], [120.5, 270], [134.5, 300], [150.5, 300],
     ];
     for (const [v, want] of cases) assert.equal(ship([size({ w: v, h: 20 })]), want, `size ${v}`);
@@ -246,7 +246,7 @@ describe("shipping for sizes between rows rounds down (Edgar, November 2026)", (
 
   test("whole-number edges are unchanged", () => {
     assert.equal(ship([size({ w: 30, h: 20 })]), 60);
-    assert.equal(ship([size({ w: 31, h: 20 })]), 40);
+    assert.equal(ship([size({ w: 31, h: 20 })]), 60);
     assert.equal(ship([size({ w: 165, h: 20 })]), 300);
   });
 
@@ -266,10 +266,12 @@ describe("shipping for sizes between rows rounds down (Edgar, November 2026)", (
   });
 });
 
-describe("legacy behavior preserved (flagged, pending Edgar)", () => {
-  test("row-1 shipping dip (40 for qty 1 above 30\") is kept", () => {
-    const r = priceOrder({ location: "ship", sizes: [size({ w: 31, h: 20 })] }, BASE);
-    assert.equal(r.shipping, 40);
+describe("single-frame shipping never dips below the 0-30\" price (Edgar, 2026-12-08)", () => {
+  test("31-45\" and 46-55\" at quantity 1 cost 60, like 0-30\"", () => {
+    for (const w of [31, 45, 46, 55]) {
+      const r = priceOrder({ location: "ship", sizes: [size({ w, h: 20 })] }, BASE);
+      assert.equal(r.shipping, 60, `width ${w}`);
+    }
   });
 });
 
@@ -278,18 +280,18 @@ describe("New York area (Edgar, October 2026)", () => {
   const la = (sizes) => priceOrder({ location: "la", sizes }, BASE);
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
-  test("total is the L.A. total shifted up 5%", () => {
+  test("total equals the L.A. total (NY_MULTIPLIER is 1)", () => {
     const orders = [
       [size()],
       [size({ w: 47, h: 68 })],
       [size({ w: 100, h: 60, fabric: "Fine Linen", surface: "Oil Prime", addon: "Tensioner System", qty: 3 })],
       [size({ w: 30, h: 30, qty: 2 }), size({ w: 80, h: 44, addon: "Mobile Tensioner" })],
     ];
-    for (const sizes of orders) near(ny(sizes).total, la(sizes).total * 1.05);
+    for (const sizes of orders) near(ny(sizes).total, la(sizes).total);
   });
 
-  test("Edgar's worked example, 47 x 68: L.A. 303.82 becomes 319.01", () => {
-    assert.equal(ny([size({ w: 47, h: 68 })]).total.toFixed(2), "319.01");
+  test("47 x 68 costs the same as L.A., 303.82", () => {
+    assert.equal(ny([size({ w: 47, h: 68 })]).total.toFixed(2), "303.82");
   });
 
   test("local like L.A.: no shipping, fabric and surface are priced", () => {
@@ -298,7 +300,7 @@ describe("New York area (Edgar, October 2026)", () => {
     assert.equal(r.shipping, 0);
     assert.equal(r.sizes[0].f, "Fine Linen");
     assert.equal(r.sizes[0].s, "Oil Prime");
-    near(r.sizes[0].unitPrice, la(sizes).sizes[0].unitPrice * 1.05);
+    near(r.sizes[0].unitPrice, la(sizes).sizes[0].unitPrice);
   });
 
   test("per-size lines add up to the total and the properties text shows the NY price", () => {
@@ -353,12 +355,12 @@ describe("local delivery for L.A. and New York (Edgar, November 2026)", () => {
     assert.equal(delivery.total.toFixed(2), "156.80");
   });
 
-  test("New York delivery is added after the 5%, so it is not multiplied", () => {
+  test("New York delivery is added after the multiplier, so it is not multiplied", () => {
     const pickup = price("ny", "pickup", one);
     const delivery = price("ny", "delivery", one);
-    near(pickup.total, 96.8 * 1.05);
+    near(pickup.total, 96.8 * NY_MULTIPLIER);
     near(delivery.total, pickup.total + 60);
-    assert.equal(delivery.total.toFixed(2), "161.64");
+    assert.equal(delivery.total.toFixed(2), "156.80");
   });
 
   test("delivery uses the largest side and total quantity across all sizes", () => {

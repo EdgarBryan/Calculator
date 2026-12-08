@@ -174,14 +174,14 @@
     // Orders over this size are not sold online (Edgar). Keep identical to MAX_DIMENSION in server/src/pricing.js.
     const MAX_DIMENSION = 165;
     const OVER_MAX_MESSAGE = 'Orders over 165" are not available online. Please email us for a quote.';
-    const NY_MULTIPLIER = 1.05; // keep identical to NY_MULTIPLIER in server/src/pricing.js (a test compares them)
+    const NY_MULTIPLIER = 1; // keep identical to NY_MULTIPLIER in server/src/pricing.js (a test compares them)
     let selectedSizes = []; // array to store all sizes
 
     // ===================== SHIPPING TABLE ======================
   const shippingTable = [
     { min: 0,  max: 30,  values: [60, 60, 60, 80, 80, 80, 100, 115, 115, 115] },
-    { min: 31, max: 45,  values: [40, 40, 55, 70, 90, 115, 130, 140, 175] },
-    { min: 46, max: 55,  values: [45, 70, 80, 80, 115, 130, 150, 175] },
+    { min: 31, max: 45,  values: [60, 40, 55, 70, 90, 115, 130, 140, 175] },
+    { min: 46, max: 55,  values: [60, 70, 80, 80, 115, 130, 150, 175] },
     { min: 56, max: 65,  values: [80, 80, 90, 115, 130, 150, 175] },
     { min: 66, max: 75,  values: [80, 85, 85, 115, 130, 150, 300] },
     { min: 76, max: 85,  values: [80, 115, 115, 115, 288, 300] },

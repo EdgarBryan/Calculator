@@ -13,7 +13,7 @@
 // Config (env, all optional):
 //   SWEEP_ENABLED      "true" starts the daily timer from index.js (default off)
 //   SWEEP_DRY_RUN      anything but "false" only reports what it would delete (default on)
-//   SWEEP_MIN_AGE_DAYS default 14     SWEEP_GRACE_DAYS default 7
+//   SWEEP_MIN_AGE_DAYS default 14     SWEEP_GRACE_DAYS default 30
 //   SWEEP_MAX_DELETES  default 200 per run, a brake in case the logic is ever wrong
 
 import { adminGraphql } from "./shopify.js";
@@ -40,7 +40,7 @@ export function readConfig() {
   return {
     dryRun: process.env.SWEEP_DRY_RUN !== "false",
     minAgeDays: numberFromEnv("SWEEP_MIN_AGE_DAYS", 14),
-    graceDays: numberFromEnv("SWEEP_GRACE_DAYS", 7),
+    graceDays: numberFromEnv("SWEEP_GRACE_DAYS", 30),
     maxDeletes: numberFromEnv("SWEEP_MAX_DELETES", 200),
   };
 }
