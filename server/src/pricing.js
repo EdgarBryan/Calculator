@@ -9,7 +9,7 @@
 
 // ===== Decisions =====
 
-// DECIDED (Edgar, 2026-10-07): sizes over 165" are not sold online; customers email us.
+// DECIDED (Edgar, 2026-10-07): sizes over 165" are not sold online; customers contact us through the website.
 // DECISION PENDING: whether this also applies to L.A. pickup/delivery orders. Currently
 // applied to both, because the calculator has no price tier above 165" either way.
 export const MAX_DIMENSION = 165;
@@ -30,7 +30,7 @@ export const MAX_QTY_PER_SIZE = null;
 export const MAX_SIZES_PER_ORDER = 50;
 
 export const CONTACT_US_MESSAGE =
-  'Orders over 165" are not available online. Please email us for a quote.';
+  'Orders over 165" are not available online. Please contact us through our website for a quote.';
 
 // ===== Option allowlists =====
 
