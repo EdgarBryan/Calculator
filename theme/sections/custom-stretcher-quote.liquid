@@ -276,6 +276,9 @@
     drawFrame();
 
     // =================== Fabric & Surface ===================
+    // Re-check Surface whenever the fabric changes, so it unlocks for L.A. and New York.
+    fabricSelect.addEventListener("change", () => updateSurfaceAvailability());
+
     function updateSurfaceAvailability(){
       const f = fabricSelect.value;
       if(f === "N/A" || f === ""){
